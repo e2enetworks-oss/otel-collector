@@ -25,6 +25,7 @@ For example:
 
 ```bash
 E2E_PERSONAL_ACCESS_TOKEN=<token> E2E_API=http://10.0.0.5:31881 \
+  E2E_GATEWAY_ENDPOINT=10.0.0.5:31318 \
   bash -c "$(curl -fsSL https://e2enetworks-oss.github.io/otel-collector/install.sh)"
 ```
 
