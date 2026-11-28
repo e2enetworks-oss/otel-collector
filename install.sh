@@ -8,6 +8,8 @@
 # gateway — see the Endpoints block below:
 #   E2E_PERSONAL_ACCESS_TOKEN=<token> E2E_API=http://10.0.0.5:31881 \
 #     E2E_INTERNAL_GATEWAY=10.0.0.5:31318 \
+#     E2E_GATEWAY_CA_FILE=/root/gateway-ca.crt \
+#     E2E_GATEWAY_SERVER_NAME=signals.e2enetworks.net \
 #     bash -c "$(curl -fsSL https://e2enetworks-oss.github.io/otel-collector/install.sh)"
 
 set -euo pipefail
@@ -38,6 +40,20 @@ UPSTREAM_RELEASE="https://github.com/open-telemetry/opentelemetry-collector-rele
 #                    The gateway the agent ships signals to. Hostname, or
 #                    host:port when it is not on the default OTLP/gRPC port.
 #                    Default: production. Example: 10.0.0.5:31318
+#
+# E2E_GATEWAY_CA_FILE
+#                    Optional. A PEM file holding the Certificate Authority (CA)
+#                    that signed the gateway certificate. Production needs
+#                    none: its certificate is publicly trusted. Set it for a
+#                    gateway whose certificate a private CA signed.
+#
+# E2E_GATEWAY_SERVER_NAME
+#                    Optional. The name on the gateway certificate, when
+#                    E2E_INTERNAL_GATEWAY is an address the certificate does
+#                    not carry. Example: signals.e2enetworks.net
+#
+# The gateway serves TLS only and the agent always verifies its certificate;
+# nothing here turns that off.
 #
 # The registration URL is always derived from E2E_API and REGISTER_PATH.
 DEFAULT_API="api.e2enetworks.com"
@@ -205,6 +221,39 @@ validate_gateway() {
   fi
 }
 
+# validate_gateway_tls: check the optional CA file and certificate name before
+# anything is installed. A wrong value here would otherwise surface only as a
+# failed handshake in the service journal, with telemetry collected and dropped.
+validate_gateway_tls() {
+  local ca_file="${E2E_GATEWAY_CA_FILE:-}" server_name="${E2E_GATEWAY_SERVER_NAME:-}"
+  if [ -n "${ca_file}" ]; then
+    [ -r "${ca_file}" ] || error "E2E_GATEWAY_CA_FILE is not a readable file (got '${ca_file}')."
+    grep -q -- '-----BEGIN CERTIFICATE-----' "${ca_file}" || \
+      error "E2E_GATEWAY_CA_FILE holds no PEM certificate (got '${ca_file}')."
+  fi
+  if [ -n "${server_name}" ] && ! [[ "${server_name}" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+    error "E2E_GATEWAY_SERVER_NAME must be a hostname with no scheme or port (got '${server_name}')."
+  fi
+}
+
+# install_gateway_ca <config-dir>: copy the optional CA file beside the
+# configuration and echo its installed path, or echo nothing and remove a copy
+# left by an earlier install. The service reads the copy, so it keeps working
+# after the operator's original file is gone.
+install_gateway_ca() {
+  local config_dir="$1" installed="$1/gateway-ca.crt" ca_tmp
+  if [ -z "${E2E_GATEWAY_CA_FILE:-}" ]; then
+    rm -f "${installed}"
+    return 0
+  fi
+  ca_tmp=$(mktemp "${config_dir}/.gateway-ca.XXXXXX")
+  TMP_FILES+=("${ca_tmp}")
+  cp "${E2E_GATEWAY_CA_FILE}" "${ca_tmp}"
+  chmod 644 "${ca_tmp}"
+  mv "${ca_tmp}" "${installed}"
+  echo "${installed}"
+}
+
 # preflight: verify root, required tools, the personal access token, and gateway.
 preflight() {
   [ "$(id -u)" -eq 0 ] || error "This script must be run as root (use sudo or run as root)."
@@ -217,6 +266,7 @@ preflight() {
 
   [ -n "${E2E_PERSONAL_ACCESS_TOKEN:-}" ] || error "E2E_PERSONAL_ACCESS_TOKEN is not set."
   validate_gateway
+  validate_gateway_tls
 }
 
 # check_gateway: an unreachable gateway does not stop the collector — the
@@ -411,7 +461,7 @@ install_binary() {
 
 write_configuration() {
   step "Writing collector configuration"
-  local env_tmp config_tmp
+  local env_tmp config_tmp gateway_ca
   mkdir -p "${CONFIG_DIR}" "${DATA_DIR}/tmp"
   chmod 755 "${CONFIG_DIR}"
   chmod 700 "${DATA_DIR}"
@@ -420,6 +470,8 @@ write_configuration() {
   TMP_FILES+=("${config_tmp}")
   curl "${CURL_OPTS[@]}" -o "${config_tmp}" "${PAGES_BASE}/samples/vm-config.yaml" || \
     error "Failed to download vm-config.yaml from ${PAGES_BASE}/samples/vm-config.yaml."
+
+  gateway_ca=$(install_gateway_ca "${CONFIG_DIR}")
 
   # Env file (mode 600 — credentials). HOST_NAME was computed and
   # sanitized before registration so both use the same value.
@@ -433,6 +485,8 @@ E2E_PROJECT_ID=${E2E_PROJECT_ID}
 E2E_AGENT_ID=${E2E_AGENT_ID}
 E2E_CUSTOMER_ID=${E2E_CUSTOMER_ID}
 E2E_INTERNAL_GATEWAY=${INTERNAL_GATEWAY}
+E2E_GATEWAY_CA_FILE=${gateway_ca}
+E2E_GATEWAY_SERVER_NAME=${E2E_GATEWAY_SERVER_NAME:-}
 EOF
   chmod 600 "${env_tmp}"
   chmod 644 "${config_tmp}"

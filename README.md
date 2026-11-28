@@ -20,12 +20,18 @@ E2E_PERSONAL_ACCESS_TOKEN=<your-personal-access-token> \
 | `E2E_PERSONAL_ACCESS_TOKEN` | Required | Personal access token from TIR > Personal access token. |
 | `E2E_API` | `api.e2enetworks.com` | API origin. A bare host uses HTTPS; `http://host:port` works for an internal NodePort. The installer adds the registration path. |
 | `E2E_INTERNAL_GATEWAY` | `signals.e2enetworks.net:4317` | OTLP/gRPC destination. Use a host or `host:port`. A gateway returned by the API overrides this default. |
+| `E2E_GATEWAY_CA_FILE` | None | PEM file of the Certificate Authority (CA) that signed the gateway certificate. Set it only for a gateway that a private CA signed. |
+| `E2E_GATEWAY_SERVER_NAME` | None | Name on the gateway certificate. Set it only when `E2E_INTERNAL_GATEWAY` is an address the certificate does not carry. |
+
+The gateway serves Transport Layer Security (TLS) only. The agent always verifies the gateway certificate, and no setting turns that off.
 
 For example:
 
 ```bash
 E2E_PERSONAL_ACCESS_TOKEN=<token> E2E_API=http://10.0.0.5:31881 \
   E2E_INTERNAL_GATEWAY=10.0.0.5:31318 \
+  E2E_GATEWAY_CA_FILE=/root/gateway-ca.crt \
+  E2E_GATEWAY_SERVER_NAME=signals.e2enetworks.net \
   bash -c "$(curl -fsSL https://e2enetworks-oss.github.io/otel-collector/install.sh)"
 ```
 

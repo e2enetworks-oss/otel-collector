@@ -145,8 +145,15 @@ exporters:
     # otel-gateway OTLP/gRPC listener, as host:port — no scheme, no path.
     # Written to the env file by install.sh from E2E_INTERNAL_GATEWAY.
     endpoint: "${env:E2E_INTERNAL_GATEWAY}"
+    # The gateway serves TLS only, and this exporter always verifies its
+    # certificate before it sends the token. Both values are empty in
+    # production, which leaves the system trust store and the endpoint's own
+    # name in charge. install.sh fills them from E2E_GATEWAY_CA_FILE and
+    # E2E_GATEWAY_SERVER_NAME, for a gateway whose certificate a private
+    # Certificate Authority (CA) signed or that is dialled by address.
     tls:
-      insecure: true
+      ca_file: "${env:E2E_GATEWAY_CA_FILE:-}"
+      server_name_override: "${env:E2E_GATEWAY_SERVER_NAME:-}"
     headers:
       authorization: "Bearer ${env:E2E_TOKEN}"
     retry_on_failure:
