@@ -231,6 +231,106 @@ EOF
   [[ "$output" == *"must include a port"* ]]
 }
 
+# ── gateway certificate verification ─────────────────────────────────────────
+# The ingestion token rides the gateway connection, so nothing may switch
+# verification off, and a wrong CA file or name must stop the install rather
+# than surface later as a failed handshake in the service journal.
+
+write_ca() {
+  printf -- '-----BEGIN CERTIFICATE-----\nMIIBplaceholder\n-----END CERTIFICATE-----\n' > "$1"
+}
+
+@test "the VM configuration always verifies the gateway certificate" {
+  local config="${REPO_ROOT}/samples/vm-config.yaml"
+  run grep -Ec '^[[:space:]]*insecure(_skip_verify)?:' "$config"
+  [ "$output" = "0" ]
+  grep -Fq 'ca_file: "${env:E2E_GATEWAY_CA_FILE:-}"' "$config"
+  grep -Fq 'server_name_override: "${env:E2E_GATEWAY_SERVER_NAME:-}"' "$config"
+}
+
+@test "validate_gateway_tls accepts production, where neither value is set" {
+  unset E2E_GATEWAY_CA_FILE E2E_GATEWAY_SERVER_NAME
+  run validate_gateway_tls
+  [ "$status" -eq 0 ]
+}
+
+@test "validate_gateway_tls accepts a PEM CA file and a certificate name" {
+  write_ca "${STUB_DIR}/ca.crt"
+  export E2E_GATEWAY_CA_FILE="${STUB_DIR}/ca.crt"
+  export E2E_GATEWAY_SERVER_NAME="signals.e2enetworks.net"
+  run validate_gateway_tls
+  [ "$status" -eq 0 ]
+}
+
+@test "validate_gateway_tls rejects a CA file that does not exist" {
+  export E2E_GATEWAY_CA_FILE="${STUB_DIR}/missing.crt"
+  unset E2E_GATEWAY_SERVER_NAME
+  run validate_gateway_tls
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"E2E_GATEWAY_CA_FILE is not a readable file"* ]]
+}
+
+@test "validate_gateway_tls rejects a file that holds no certificate" {
+  echo "not a certificate" > "${STUB_DIR}/ca.crt"
+  export E2E_GATEWAY_CA_FILE="${STUB_DIR}/ca.crt"
+  unset E2E_GATEWAY_SERVER_NAME
+  run validate_gateway_tls
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"holds no PEM certificate"* ]]
+}
+
+@test "validate_gateway_tls rejects a certificate name with a scheme, a port or a space" {
+  unset E2E_GATEWAY_CA_FILE
+  local name
+  for name in "https://gw.example" "gw.example:4317" "gw example" ".gw.example"; do
+    export E2E_GATEWAY_SERVER_NAME="$name"
+    run validate_gateway_tls
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"E2E_GATEWAY_SERVER_NAME must be a hostname"* ]]
+  done
+}
+
+@test "preflight stops on an unreadable gateway CA before anything is installed" {
+  stub id <<'EOF'
+#!/usr/bin/env bash
+echo "0"
+EOF
+  stub systemctl <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  export E2E_PERSONAL_ACCESS_TOKEN=token
+  unset E2E_API E2E_INTERNAL_GATEWAY E2E_GATEWAY_SERVER_NAME
+  export E2E_GATEWAY_CA_FILE="${STUB_DIR}/missing.crt"
+  resolve_endpoints
+  run preflight
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"E2E_GATEWAY_CA_FILE is not a readable file"* ]]
+}
+
+@test "install_gateway_ca copies the CA beside the configuration and reports its path" {
+  local config_dir="${STUB_DIR}/etc"
+  mkdir -p "$config_dir"
+  write_ca "${STUB_DIR}/ca.crt"
+  export E2E_GATEWAY_CA_FILE="${STUB_DIR}/ca.crt"
+  run install_gateway_ca "$config_dir"
+  [ "$status" -eq 0 ]
+  [ "$output" = "${config_dir}/gateway-ca.crt" ]
+  cmp "${STUB_DIR}/ca.crt" "${config_dir}/gateway-ca.crt"
+  [ "$(ls -l "${config_dir}/gateway-ca.crt" | cut -c1-10)" = "-rw-r--r--" ]
+}
+
+@test "install_gateway_ca removes an earlier copy when no CA is set" {
+  local config_dir="${STUB_DIR}/etc"
+  mkdir -p "$config_dir"
+  write_ca "${config_dir}/gateway-ca.crt"
+  unset E2E_GATEWAY_CA_FILE
+  run install_gateway_ca "$config_dir"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "${config_dir}/gateway-ca.crt" ]
+}
+
 # ── resolve_endpoints ────────────────────────────────────────────────────────
 # Called directly, never through `run`: it sets globals, and `run` would
 # evaluate it in a subshell where those assignments are thrown away.

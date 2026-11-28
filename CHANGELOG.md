@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Verify the gateway certificate on every export. The VM configuration no longer sets `tls.insecure`, which sent the ingestion token unencrypted.
+- Add `E2E_GATEWAY_CA_FILE` and `E2E_GATEWAY_SERVER_NAME` for a gateway whose certificate a private Certificate Authority signed or that is reached by address.
 - Use official OpenTelemetry Collector Contrib 0.162.0 archives and verify upstream SHA-256 checksums before installation.
 - Keep E2E registration, configuration, credentials, binary path, and systemd service unchanged.
 - Remove the custom collector manifests, Go build/release pipeline, and mirrored binaries.
